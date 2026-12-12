@@ -1,18 +1,33 @@
-# Shopee Ultimate Case Challenge (SUCC)
+# Shopee Smart COD & Adaptive Checkout
 
-Smart COD Reliability System is a case-study prototype for cash-on-delivery (COD) orders in Thailand. It estimates the risk of a failed delivery and uses the buyer’s reliability score to decide when to offer standard COD, suggest a delivery window, or request a deposit. The web demo lets you change a buyer profile, see the checkout policy, and simulate what happens to the score after delivery. All orders, payments, and delivery events in the demo are simulated.
+An independent team prototype for the Shopee Ultimate Case Challenge (SUCC) 2026. The project is unaffiliated with Shopee. All orders, payments and delivery events are simulated.
+
+A calibrated Random Forest estimates the risk of a failed cash-on-delivery (COD) order. FastAPI combines that estimate with the buyer’s history to offer standard COD, suggest a delivery window, or require a deposit or prepayment. The simulator shows how a delivery or return changes the buyer’s next checkout.
+
+On **3,500 held-out synthetic COD orders**, the model scored **0.840 ROC-AUC** and **0.306 average precision**. A 15% cutoff flagged **50 of 91 failures** and raised **126 false alarms**. [Evaluation and limitations](#data-and-model-results) · [Saved metrics](models/model_metrics.json) · [Reproduction tests](tests/test_succ.py)
 
 ## Run locally
 
-From the repository root, use PowerShell and Python 3.11. The project specifies Python 3.11.9 and includes the datasets and trained model. The scikit-learn version below matches the saved model.
+Use PowerShell from the repository root. The deployment configuration uses Python 3.11.9. For Python 3.13, substitute `py -3.13` in the first command. The repository includes the datasets and trained model. The requirements pin scikit-learn to the version used to save the model.
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt "scikit-learn==1.9.0"
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn main:app --port 8000
 ```
 
-Open the [web demo](http://127.0.0.1:8000/) and select **Simulator** to try the Grade A–D presets. The **Dataset** tab lets you filter sample orders by payment method and download the CSV. You can also inspect requests and responses in the [interactive API docs](http://127.0.0.1:8000/docs).
+Open the [simulator](http://127.0.0.1:8000/#simulator) and try **Grade C**. For a ฿2,600 order, the demo asks for ฿520 upfront and ฿2,080 at the door. Choose COD to simulate delivery feedback or prepay in full to see the balance drop to zero. The [dataset explorer](http://127.0.0.1:8000/#dataset) filters orders by payment method and provides the CSV. The [API docs](http://127.0.0.1:8000/docs) show request and response formats.
+
+![Grade C checkout showing a starting score of 40, an adjusted score of 37 and a 20% deposit](docs/checkout.png)
+
+## Verify the results
+
+The tests reconstruct the seeded test split, run the saved model, and compare its predictions with the reported metrics and confusion matrix. They also check the checkout boundaries, delivery feedback, dataset filters and API validation.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
 
 ## How checkout decisions work
 
@@ -32,13 +47,13 @@ $body = @{ buyer_reliability_score = 42; buyer_consecutive_failed_cods = 2; orde
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/predict/risk' -ContentType 'application/json' -Body $body
 ```
 
-Delivery feedback is a separate simulation. A successful delivery adds 8 points and resets the consecutive-failure count. A return to origin (RTO) subtracts 20 points and increments the count. The endpoint returns the updated score within 0–100 and its new tier. Each request supplies its own starting state. [Feedback and EasySell rules](src/risk_policy.py)
+Delivery feedback updates the buyer’s starting score. A successful delivery adds 8 points and resets the consecutive-failure count. A return to origin (RTO) subtracts 20 points and increments the count. The endpoint limits the score to 0–100 and reports the actual change in `score_delta`. The next checkout applies its own model adjustment. Each request supplies its own state. [Feedback and EasySell rules](src/risk_policy.py)
 
 ## Data and model results
 
 The dataset contains 50,000 synthetic orders and 12,000 buyer profiles. The generator assigns exactly 457 failures across 17,500 COD orders (2.61%) and 80 across 32,500 prepaid orders (0.25%). Among **COD orders that eventually arrive**, it sets the share delivered on the first attempt to about 88% with a preferred window and 71% without one. These rates are inputs to the case design. [Orders](data/shopee_cod_orders_example.csv) · [Buyer profiles](data/buyer_profiles.csv) · [Data generator](src/data_generator.py) · [EDA results](data/eda_summary.json)
 
-The model uses only COD orders, with a stratified 80/20 split by order and three-fold sigmoid calibration on the training set. The saved holdout contains 3,500 orders, including 91 failures. Because the split is by order, a buyer can appear in both sets. [Training code](src/model_engine.py) · [Saved evaluation](models/model_metrics.json)
+The model uses only COD orders, with a stratified 80/20 split by order (seed 42) and three-fold sigmoid calibration on the training set. Of the 3,500 test orders, **2,395 come from buyers also present in training**. The generator uses buyer profiles to assign failures. These results describe this simulation and cannot establish performance on unseen buyers or real shipments. [Training code](src/model_engine.py) · [Saved evaluation](models/model_metrics.json)
 
 | Holdout metric | Value |
 | --- | ---: |
@@ -46,7 +61,9 @@ The model uses only COD orders, with a stratified 80/20 split by order and three
 | Average precision | 0.3056 |
 | Brier score | 0.02112 |
 
-At the evaluation threshold of 0.15, the model caught 50 of the 91 failures and raised 126 false alarms. Checkout uses the score bands above. The simulator has a static ROC-AUC label of 0.8629. The table here and `/api/model/summary` report the evaluation saved with the model.
+At the evaluation threshold of 0.15, the model flagged 176 orders. Of these, 50 failed and 126 were delivered. It missed 41 failures. This corresponds to 28.4% precision and 54.9% recall. The threshold measures classification performance. Checkout decisions use the score bands above.
+
+The simulator reads `/api/model/summary`. Its `pr_auc` field stores scikit-learn’s average precision. The feature ranking comes from a separate base forest fitted on the training set and describes overall importance. Individual risk flags come from explicit rules.
 
 The savings scenario assumes 15 million monthly orders, 35% COD share, a 2.61% COD failure rate, and ฿45 per return. That puts estimated return costs at ฿6.17 million per month. Achieving the assumed **58% reduction** in returns would save about ฿3.58 million per month. [Financial calculation](src/eda_analysis.py)
 
@@ -60,7 +77,7 @@ The savings scenario assumes 15 million monthly orders, 35% COD share, a 2.61% C
 | POST | `/api/predict/risk` | Score a COD order and return its failure probability, tier, and deposit amount. |
 | POST | `/api/orders/simulate-feedback` | Apply a delivery outcome to the supplied score and failure count. |
 | POST | `/api/orders/easysell-check` | Flag orders using rules for address changes, phone verification, order value, and buyer score. |
-| GET | `/api/dataset/sample` | Return a seeded sample. Use `limit` for size and `payment_method` for `COD` or `PREPAID`. |
+| GET | `/api/dataset/sample` | Return a seeded sample. Use `limit` (1–100) and optional `payment_method` (`COD` or `PREPAID`, case-insensitive). |
 | GET | `/api/dataset/download` | Download the synthetic orders CSV. |
 
 ## Rebuild the data and model
@@ -73,4 +90,4 @@ The [FastAPI app](main.py) serves the [HTML, CSS, and JavaScript frontend](stati
 .\.venv\Scripts\python.exe src/model_engine.py
 ```
 
-The [Render blueprint](render.yaml) runs the same three scripts during its build and starts FastAPI with Uvicorn on the port supplied by Render.
+The [Render blueprint](render.yaml) installs the runtime dependencies and serves the checked-in artifacts with Uvicorn. When updating the model, regenerate and verify the matching dataset and evaluation before deployment.

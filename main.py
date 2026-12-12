@@ -1,36 +1,34 @@
 """
 Shopee Ultimate Case Challenge (SUCC) - Smart COD Reliability System
 FastAPI Backend Application
-Serves RESTful APIs for Machine Learning Risk Scoring, Empirical EDA Metrics,
-and hosts the modern pure HTML/CSS/JavaScript Executive Presentation & Analytics Portal.
+Serves the synthetic case study, model evaluation and checkout simulator.
 """
 
 import json
 import os
+import platform
 from typing import Optional
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, FiniteFloat
 import pandas as pd
 
-from src.model_engine import CODScoringEngine, calculate_risk_tier
+from src.model_engine import CODScoringEngine
 from src.risk_policy import RiskPolicyEngine
 
 app = FastAPI(
     title="Shopee Smart COD Reliability Intelligence API",
-    description="Backend service for COD risk scoring, empirical data science analytics, and policy automation.",
+    description="Independent prototype using synthetic orders. Unaffiliated with Shopee.",
     version="2.0.0",
 )
 
-# Enable CORS for cross-origin integration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 # Initialize ML Engine
@@ -41,13 +39,13 @@ class RiskPredictionRequest(BaseModel):
     order_id: Optional[str] = "ORD-LIVE-001"
     buyer_reliability_score: float = Field(default=85.0, ge=0.0, le=100.0)
     buyer_historical_success_rate: float = Field(default=0.95, ge=0.0, le=1.0)
-    buyer_consecutive_failed_cods: int = Field(default=0, ge=0, le=10)
+    buyer_consecutive_failed_cods: int = Field(default=0, ge=0)
     buyer_account_age_days: int = Field(default=365, ge=1)
     buyer_phone_verified: int = Field(default=1, ge=0, le=1)
     buyer_address_changed: int = Field(default=0, ge=0, le=1)
-    order_amount_thb: float = Field(default=450.0, ge=10.0)
+    order_amount_thb: FiniteFloat = Field(default=450.0, ge=10.0)
     window_selected: int = Field(default=0, ge=0, le=1)
-    delivery_distance_km: float = Field(default=12.0, ge=0.5)
+    delivery_distance_km: FiniteFloat = Field(default=12.0, ge=0.5)
     item_category: str = Field(default="Fashion")
     courier_code: str = Field(default="Shopee_Xpress")
 
@@ -55,11 +53,12 @@ class DeliveryFeedbackRequest(BaseModel):
     current_score: float = Field(default=75.0, ge=0.0, le=100.0)
     current_consecutive_failed: int = Field(default=0, ge=0)
     delivery_event: str = Field(default="DELIVERED")  # "DELIVERED" or "RETURNED_TO_ORIGIN"
-    reason: Optional[str] = "Buyer accepted delivery"
+    reason: Optional[str] = None
+    order_amount_thb: FiniteFloat = Field(default=1850.0, ge=10.0)
 
 class EasySellCheckRequest(BaseModel):
-    order_amount_thb: float = Field(default=1200.0)
-    buyer_score: float = Field(default=85.0)
+    order_amount_thb: FiniteFloat = Field(default=1200.0, gt=0.0)
+    buyer_score: float = Field(default=85.0, ge=0.0, le=100.0)
     address_changed: bool = Field(default=False)
     phone_verified: bool = Field(default=True)
 
@@ -73,12 +72,12 @@ def health_check():
         "status": "HEALTHY",
         "service": "Shopee Smart COD Reliability System",
         "ml_model_loaded": ml_engine.model is not None,
-        "runtime": "Python 3.13 FastAPI"
+        "runtime": f"Python {platform.python_version()} FastAPI"
     }
 
 @app.get("/api/eda/metrics")
 def get_eda_metrics():
-    """Returns empirical statistical findings directly verifying the 5 slides of the PDF."""
+    """Return the synthetic dataset summary and assumed savings scenario."""
     summary_path = "data/eda_summary.json"
     if not os.path.exists(summary_path):
         raise HTTPException(status_code=404, detail="EDA summary data not found. Please run src/eda_analysis.py")
@@ -88,7 +87,7 @@ def get_eda_metrics():
 
 @app.get("/api/model/summary")
 def get_model_summary():
-    """Returns model metrics, ROC-AUC, PR-AUC, confusion matrix, and feature rankings."""
+    """Return holdout metrics, confusion matrix and global feature rankings."""
     metrics_path = "models/model_metrics.json"
     if not os.path.exists(metrics_path):
         raise HTTPException(status_code=404, detail="Model metrics artifact not found.")
@@ -103,11 +102,7 @@ def predict_cod_risk(req: RiskPredictionRequest):
     Computes calibrated failure probability, maps to Reliability Score (0-100),
     and assigns Shopee risk intervention tier.
     """
-    try:
-        result = ml_engine.score_transaction(req.model_dump())
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return ml_engine.score_transaction(req.model_dump())
 
 @app.post("/api/orders/simulate-feedback")
 def simulate_order_feedback(req: DeliveryFeedbackRequest):
@@ -119,7 +114,8 @@ def simulate_order_feedback(req: DeliveryFeedbackRequest):
         current_score=req.current_score,
         current_consecutive_failed=req.current_consecutive_failed,
         delivery_event=req.delivery_event,
-        reason=req.reason
+        reason=req.reason,
+        order_amount_thb=req.order_amount_thb,
     )
 
 @app.post("/api/orders/easysell-check")
@@ -135,7 +131,10 @@ def check_easysell(req: EasySellCheckRequest):
     )
 
 @app.get("/api/dataset/sample")
-def get_dataset_sample(limit: int = 15, payment_method: Optional[str] = None):
+def get_dataset_sample(
+    limit: int = Query(default=15, ge=1, le=100),
+    payment_method: Optional[str] = Query(default=None, pattern="(?i)^(cod|prepaid)$"),
+):
     """
     Returns a sample of synthetic Shopee orders from the CSV for live exploration.
     """

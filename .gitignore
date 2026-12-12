@@ -47,3 +47,10 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Local interview notes are separate from the public case study.
+/docs/interview-preparation/
+/interview_prep/

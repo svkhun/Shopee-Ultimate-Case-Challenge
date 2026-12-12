@@ -16,7 +16,8 @@ class RiskPolicyEngine:
         current_score: float,
         current_consecutive_failed: int,
         delivery_event: str,
-        reason: str = "DELIVERED"
+        reason: str | None = None,
+        order_amount_thb: float = 1850.0,
     ) -> Dict[str, Any]:
         """
         Automated Lifecycle Feedback Loop (No manual rider scoring):
@@ -24,30 +25,31 @@ class RiskPolicyEngine:
         - Final Returned To Origin (RTO after all re-attempts exhausted): -20 score points, increments consecutive failures +1
         Triggered systematically upon lifecycle completion without subjective courier discretion.
         """
-        old_score = current_score
+        old_score = round(current_score, 1)
         old_consecutive = current_consecutive_failed
         old_tier = calculate_risk_tier(old_score)
 
         if delivery_event.upper() == "DELIVERED":
-            score_delta = +8.0
-            new_score = min(100.0, old_score + score_delta)
+            new_score = min(100.0, old_score + 8.0)
             new_consecutive = 0
             event_type = "DELIVERED_SUCCESS"
-            event_message = "Automated system update: Parcel successfully delivered and collected. Awarded +8 Reliability Score points."
+            event_message = "Parcel delivered. The consecutive failure count has reset."
         elif delivery_event.upper() in ["FAILED", "RETURNED_TO_ORIGIN", "RTO", "BUYER_REJECTED", "MAX_ATTEMPTS_EXHAUSTED"]:
-            score_delta = -20.0
-            new_score = max(0.0, old_score + score_delta)
+            new_score = max(0.0, old_score - 20.0)
             new_consecutive = old_consecutive + 1
             event_type = "RETURNED_TO_ORIGIN"
-            event_message = f"Automated system update: Re-attempts exhausted / Parcel returned to origin ({reason}). Deducted -20 Reliability Score points automatically."
+            event_message = "Parcel returned to the seller."
+            if reason:
+                event_message += f" {reason}"
         else:
-            score_delta = 0.0
             new_score = old_score
             new_consecutive = old_consecutive
             event_type = "NO_CHANGE"
             event_message = "Delivery event pending or in transit. No score modification applied."
 
-        new_tier = calculate_risk_tier(new_score)
+        new_score = round(new_score, 1)
+        score_delta = round(new_score - old_score, 1)
+        new_tier = calculate_risk_tier(new_score, order_amount_thb)
         tier_changed = (old_tier["tier"] != new_tier["tier"])
 
         return {
@@ -90,6 +92,6 @@ class RiskPolicyEngine:
         return {
             "seller_protection_active": True,
             "is_suspicious_order": is_suspicious,
-            "fraud_flags": flags if flags else ["Clean order footprint; safe for automated merchant fulfillment"],
-            "insurance_coverage": "Eligible for Shopee EasySell Reverse Logistics Subsidy" if not is_suspicious else "Pending Buyer Verification Hold"
+            "fraud_flags": flags,
+            "insurance_coverage": "Simulated eligibility" if not is_suspicious else "Pending buyer verification (simulation)"
         }
