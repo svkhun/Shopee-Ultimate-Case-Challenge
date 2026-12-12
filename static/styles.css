@@ -4,8 +4,6 @@
    Executive Minimalist Warm-Light Theme with Interactive Smartphone Mockup
    =================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@100;200;300;400;500;600;700&family=Geist+Mono:wght@100;200;300;400;500;600&display=swap');
-
 :root {
   --bg-main: #fff9ed;
   --bg-card: rgba(255, 255, 255, 0.88);
@@ -383,6 +381,7 @@ header.app-header {
 
 /* Unified Slide Deck Stepper Ribbon (Displayed on Slide pages) */
 .slide-deck-stepper-ribbon {
+  flex-wrap: wrap;
   background: #ffffff;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -460,6 +459,7 @@ header.app-header {
   align-items: center;
   gap: 0.4rem;
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .btn-stepper-nav {
@@ -1606,7 +1606,7 @@ main.app-main {
 
 .deposit-action-btn {
   width: 100%;
-  background: #ef4444;
+  background: #394458;
   color: #fff;
   border: none;
   padding: 0.5rem;
@@ -1990,6 +1990,10 @@ main.app-main {
   padding: 0.85rem;
 }
 
+.doorstep-action-card[hidden] {
+  display: none;
+}
+
 .doorstep-action-header {
   display: flex;
   justify-content: space-between;
@@ -2187,6 +2191,45 @@ main.app-main {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+  min-width: 0;
+}
+
+.control-grid, .metric-grid, #feature-importance-container {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.control-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  font-size: 0.82rem;
+}
+
+.metric-grid dt {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.metric-grid dd {
+  margin: 0.25rem 0 0;
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.checkout-result .metric-grid dd {
+  color: #b5361c;
+  font-size: 1.15rem;
+}
+
+.metric-note {
+  margin-top: 0.85rem;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
 
 .scenario-presets-grid {
@@ -2383,6 +2426,8 @@ footer .footer-links a:hover {
     grid-template-columns: 1fr;
   }
   .phone-mockup-wrapper {
+    position: static;
+    min-width: 0;
     margin-bottom: 2rem;
   }
   .metrics-ribbon, .grid-4 {
@@ -2401,11 +2446,11 @@ footer .footer-links a:hover {
     gap: 0.8rem;
   }
 
-  nav.main-nav {
+  .main-nav-container {
     order: 3;
     width: 100%;
     margin-left: 0;
-    overflow-x: auto;
+    flex-wrap: wrap;
   }
 
   .nav-tab-btn {
@@ -2414,19 +2459,69 @@ footer .footer-links a:hover {
 }
 
 @media (max-width: 640px) {
-  .metrics-ribbon, .grid-4, .grid-3, .scenario-presets-grid {
+  .metrics-ribbon, .grid-4, .grid-3, .control-grid, #feature-importance-container {
     grid-template-columns: 1fr;
+  }
+  .scenario-presets-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .hero-title {
     font-size: 2.2rem;
   }
   .phone-device {
-    width: 320px;
+    width: min(320px, 100%);
     height: 640px;
   }
-  nav.main-nav {
-    overflow-x: auto;
-    max-width: 100%;
+  main.app-main {
+    padding: 1rem 1rem 3rem;
+  }
+  header.app-header {
+    position: relative;
+    padding: 0.75rem;
+    gap: 0.5rem;
+  }
+  .nav-group {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .nav-tab-btn {
+    padding: 0.45rem;
+  }
+  .nav-dropdown-wrapper {
+    position: static;
+  }
+  .nav-dropdown-menu {
+    left: 50%;
+    margin-left: -147px;
+  }
+  .main-nav-container {
+    gap: 0.35rem;
+  }
+  .team-header-flex, .team-statement-header, .math-derivation-header, .stepper-controls {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .stepper-controls .btn-stepper-nav {
+    flex: 1 1 120px;
+  }
+  .nav-tab-btn svg:not(.chevron-icon) {
+    display: none;
+  }
+  .nav-group--primary {
+    justify-content: space-evenly;
+  }
+  .nav-tab-btn {
+    font-size: 0.77rem;
+  }
+  #page-slide3 .feedback-actions {
+    flex-direction: column;
+  }
+  .phone-simulation-container {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .content-card {
+    padding: 1rem;
   }
 
   .hero-wrapper {
@@ -3688,12 +3783,13 @@ footer .footer-links a:hover {
   .tier-detail-grid {
     grid-template-columns: 1fr;
   }
-  .pipeline-grid {
+  .pipeline-grid, .pipeline-flow-container {
     flex-direction: column;
     align-items: stretch;
   }
   .pipeline-arrow {
     transform: rotate(90deg);
+    align-self: center;
     text-align: center;
     margin: -4px 0;
   }
@@ -3711,6 +3807,41 @@ footer .footer-links a:hover {
   .comparison-switch-wrapper {
     width: 100%;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 640px), (max-height: 700px) {
+  .hero-expanded-wrapper {
+    padding: 0.75rem;
+  }
+  .hero-glass-card {
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 1.25rem 1rem;
+  }
+  .hero-brand-pill {
+    gap: 0.625rem;
+    padding: 0.5rem 0.75rem;
+    margin-bottom: 0.875rem;
+  }
+  .hero-brand-pill-img {
+    height: 32px;
+  }
+  .hero-title--dark {
+    margin-bottom: 0.875rem;
+    font-size: clamp(1.55rem, 7vw, 2rem);
+  }
+  .hero-lead--dark {
+    font-size: 0.95rem;
+    line-height: 1.5;
+    margin-bottom: 1.125rem;
+  }
+  .hero-actions {
+    gap: 0.625rem;
+  }
+  .hero-actions button {
+    padding: 0.625rem;
+    font-size: 0.875rem;
   }
 }
 

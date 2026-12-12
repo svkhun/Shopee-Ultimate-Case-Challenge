@@ -1,7 +1,6 @@
 """
 Synthetic Data Generation Engine for Shopee COD Reliability & Risk Analysis
-Modeled after production e-commerce credit risk engineering methodologies.
-Generates empirical dataset strictly aligned with Shopee Ultimate Case Challenge (SUCC) PDF parameters:
+Generates synthetic data with fixed case-study assumptions:
   - 35% COD orders / 65% Non-COD (Prepaid) orders
   - COD failure rate: 2.61% vs Non-COD failure rate: 0.25% (10.6x risk ratio)
   - 85% of total platform failed deliveries concentrated in COD orders
@@ -114,7 +113,7 @@ def generate_synthetic_dataset(num_orders: int = 50000, num_buyers: int = 12000,
         else:
             amount = round(random.uniform(80, 950), 2)
 
-        # Delivery window: 45% of buyers actively select window when prompted
+        # The four time slots have a combined probability of 51%.
         window = np.random.choice(delivery_windows, p=[0.12, 0.14, 0.15, 0.10, 0.49])
         window_selected = 1 if window != "NONE" else 0
 
@@ -250,7 +249,7 @@ def generate_synthetic_dataset(num_orders: int = 50000, num_buyers: int = 12000,
     cod_fails = cod_orders["is_failed_delivery"].sum()
     cod_share_of_fails = (cod_fails / total_fails) * 100 if total_fails > 0 else 0
 
-    print("\n=== PDF EMPIRICAL VERIFICATION CHECK ===")
+    print("\n=== SYNTHETIC DATASET CHECK ===")
     print(f"1. COD Share of Total Orders: {len(cod_orders)/len(df_orders)*100:.1f}% (PDF Target: 35%)")
     print(f"2. COD Failed Delivery Rate: {cod_fail_rate:.2f}% (PDF Target: 2.61%)")
     print(f"3. Non-COD Failed Delivery Rate: {non_cod_fail_rate:.2f}% (PDF Target: 0.25%)")

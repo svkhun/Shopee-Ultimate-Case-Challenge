@@ -6,7 +6,7 @@ This engine trains a risk assessment pipeline on synthetic Shopee COD transactio
 - Feature engineering on buyer credit history and basket context
 - Stratified cross-validation with class imbalance handling
 - Calibrated probability estimation (CalibratedClassifierCV)
-- Scorecard scaling: Reliability Score (0-100) mapping to 4 empirical risk tiers
+- Checkout policy: adjust buyer reliability and map the score to four grades
 - Model artifact export and explainable inference API
 """
 
@@ -48,6 +48,7 @@ CATEGORICAL_FEATURES = [
 
 MODEL_PATH = "models/cod_risk_model.joblib"
 METRICS_PATH = "models/model_metrics.json"
+EVALUATION_THRESHOLD = 0.15
 
 def calculate_risk_tier(reliability_score: float, order_amount_thb: float = 1850.0) -> dict:
     """
@@ -87,7 +88,7 @@ def calculate_risk_tier(reliability_score: float, order_amount_thb: float = 1850
             "requires_deposit": False,
             "deposit_pct": 0.0,
             "deposit_amount_thb": 0,
-            "policy_summary": "Medium Risk Warning: Further failed delivery will demote account to High Risk, requiring an upfront 20% seller security deposit."
+            "policy_summary": "A return can lower the score enough to require a deposit on a future COD order."
         }
     elif reliability_score >= 30:
         return {
@@ -174,7 +175,8 @@ def train_and_evaluate_model(orders_csv: str = "data/shopee_cod_orders_example.c
 
     # Predict on test set
     y_pred_proba = calibrated_pipeline.predict_proba(X_test)[:, 1]
-    y_pred = (y_pred_proba >= 0.15).astype(int)  # Optimal operating threshold for low-frequency high-cost RTO
+    # Illustrative evaluation cutoff, separate from the checkout policy.
+    y_pred = (y_pred_proba >= EVALUATION_THRESHOLD).astype(int)
 
     # Metrics
     auc_roc = float(roc_auc_score(y_test, y_pred_proba))
@@ -185,9 +187,9 @@ def train_and_evaluate_model(orders_csv: str = "data/shopee_cod_orders_example.c
 
     print("\n--- MODEL PERFORMANCE METRICS ---")
     print(f"ROC-AUC Score: {auc_roc:.4f}")
-    print(f"PR-AUC (Avg Precision): {pr_auc:.4f}")
+    print(f"Average precision: {pr_auc:.4f}")
     print(f"Brier Calibration Loss: {brier:.5f}")
-    print(f"Confusion Matrix (Threshold=0.15):\n{np.array(cm)}")
+    print(f"Confusion Matrix (Threshold={EVALUATION_THRESHOLD}):\n{np.array(cm)}")
 
     # Extract Feature Importances from base Random Forest
     rf_model = pipeline.named_steps["classifier"]
@@ -210,7 +212,7 @@ def train_and_evaluate_model(orders_csv: str = "data/shopee_cod_orders_example.c
     print(f"\nSaved calibrated model to '{MODEL_PATH}'")
 
     metrics_payload = {
-        "model_architecture": "Calibrated Random Forest Pipeline (Credit Scorecard Standard)",
+        "model_architecture": "Calibrated Random Forest",
         "features": {
             "numeric": NUMERIC_FEATURES,
             "categorical": CATEGORICAL_FEATURES,
@@ -220,7 +222,7 @@ def train_and_evaluate_model(orders_csv: str = "data/shopee_cod_orders_example.c
             "roc_auc": round(auc_roc, 4),
             "pr_auc": round(pr_auc, 4),
             "brier_score": round(brier, 5),
-            "operating_decision_threshold": 0.15,
+            "operating_decision_threshold": EVALUATION_THRESHOLD,
             "confusion_matrix": {
                 "true_negatives": cm[0][0],
                 "false_positives": cm[0][1],
@@ -234,6 +236,7 @@ def train_and_evaluate_model(orders_csv: str = "data/shopee_cod_orders_example.c
 
     with open(METRICS_PATH, "w", encoding="utf-8") as f:
         json.dump(metrics_payload, f, indent=2, ensure_ascii=False)
+        f.write("\n")
     print(f"Saved performance metrics to '{METRICS_PATH}'")
 
     return metrics_payload
@@ -308,10 +311,10 @@ class CODScoringEngine:
             risk_flags.append("Unverified mobile phone number")
 
         if row_dict["window_selected"] == 1:
-            risk_flags.append("Positive modifier: Buyer scheduled preferred delivery window (-24% RTO risk)")
+            risk_flags.append("Buyer selected a preferred delivery window")
 
         if not risk_flags:
-            risk_flags.append("Clean credit history and standard basket profile")
+            risk_flags.append("No additional rule-based flags")
 
         return {
             "order_id": payload.get("order_id", "SIM-PRED-001"),

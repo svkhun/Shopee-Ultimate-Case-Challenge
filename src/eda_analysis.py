@@ -1,8 +1,6 @@
 """
-Exploratory Data Analysis & Empirical PDF Verification
-Shopee Ultimate Case Challenge (SUCC) - Data Science & Analytics Standards.
-Analyzes the Shopee COD order dataset against the 5 slides of the Shopee Ultimate Case Challenge (SUCC) PDF.
-Produces statistical proofs and exports structured insights to 'data/eda_summary.json'.
+Descriptive analysis of the generated SUCC dataset and a hypothetical savings scenario.
+The generator sets failure counts, so the contrast cannot validate a real-world effect.
 """
 
 import json
@@ -14,7 +12,7 @@ from scipy import stats
 def run_eda_analysis(orders_csv: str = "data/shopee_cod_orders_example.csv", buyers_csv: str = "data/buyer_profiles.csv"):
     if not os.path.exists(orders_csv) and os.path.exists("data/shopee_cod_orders.csv"):
         orders_csv = "data/shopee_cod_orders.csv"
-    print("Loading synthetic dataset for empirical statistical validation...")
+    print("Loading synthetic orders and buyer profiles...")
     df_orders = pd.read_csv(orders_csv)
     df_buyers = pd.read_csv(buyers_csv)
 
@@ -24,7 +22,7 @@ def run_eda_analysis(orders_csv: str = "data/shopee_cod_orders_example.csv", buy
     cod_df = df_orders[df_orders["payment_method"] == "COD"]
     prepaid_df = df_orders[df_orders["payment_method"] == "PREPAID"]
 
-    # 1. Slide 1 Proof: 10.6x Higher COD Risk & 35% Mix & 85% Failure Concentration
+    # 1. Payment mix and failure rates
     cod_count = len(cod_df)
     prepaid_count = len(prepaid_df)
     cod_order_pct = round((cod_count / total_orders) * 100, 2)
@@ -40,14 +38,12 @@ def run_eda_analysis(orders_csv: str = "data/shopee_cod_orders_example.csv", buy
 
     cod_share_of_all_failures = round((cod_failed_count / total_failed_count) * 100, 1) if total_failed_count > 0 else 0.0
 
-    # Two-proportion Z-test for statistical significance
-    count = np.array([cod_failed_count, prepaid_failed_count])
-    nobs = np.array([cod_count, prepaid_count])
-    # Pooled probability
+    # Illustrative two-proportion contrast. Use raw counts and the survival
+    # function to avoid cancellation in the extreme upper tail.
     p_pool = (cod_failed_count + prepaid_failed_count) / (cod_count + prepaid_count)
     se = np.sqrt(p_pool * (1 - p_pool) * (1/cod_count + 1/prepaid_count))
-    z_stat = (cod_fail_rate_pct/100 - prepaid_fail_rate_pct/100) / se
-    p_val = 2 * (1 - stats.norm.cdf(abs(z_stat)))
+    z_stat = (cod_failed_count / cod_count - prepaid_failed_count / prepaid_count) / se
+    p_val = 2 * stats.norm.sf(abs(z_stat))
 
     # 2. Slide 2: Buyer Risk Tier Segmentation Breakdown
     tier_stats = {}
@@ -82,12 +78,12 @@ def run_eda_analysis(orders_csv: str = "data/shopee_cod_orders_example.csv", buy
 
     # 4. Financial Cost-to-Serve Modeling (Reverse Logistics Waste)
     cost_per_rto_thb = 45.0  # THB reverse shipping fee + handling cost per returned parcel
-    simulated_monthly_orders = 15_000_000  # Baseline Shopee monthly scale
+    simulated_monthly_orders = 15_000_000  # Hypothetical volume
     sim_cod_orders = simulated_monthly_orders * (cod_order_pct / 100)
     sim_cod_failures = sim_cod_orders * (cod_fail_rate_pct / 100)
     sim_monthly_loss_thb = sim_cod_failures * cost_per_rto_thb
     
-    # Target 58% reduction from K-Sentinel policy interventions
+    # Scenario assumption, independent of the model evaluation
     target_reduction_pct = 58.0
     sim_monthly_savings_thb = sim_monthly_loss_thb * (target_reduction_pct / 100)
     sim_annual_savings_thb = sim_monthly_savings_thb * 12
@@ -132,6 +128,7 @@ def run_eda_analysis(orders_csv: str = "data/shopee_cod_orders_example.csv", buy
 
     with open("data/eda_summary.json", "w", encoding="utf-8") as f:
         json.dump(eda_summary, f, indent=2, ensure_ascii=False)
+        f.write("\n")
 
     print("\n=== DATA SCIENCE EDA VALIDATION COMPLETE ===")
     print(f"Empirical Metric 1 (10.6x Risk): COD {cod_fail_rate_pct}% vs Non-COD {prepaid_fail_rate_pct}% (Ratio: {risk_multiplier}x, p-value: {p_val:.2e})")

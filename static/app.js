@@ -7,10 +7,6 @@
 // Application Global State
 const appState = {
   currentTab: 'overview',
-  edaData: null,
-  modelSummary: null,
-  currentSimScore: 88.0,
-  currentSimConsecFails: 0,
   currentDatasetFilter: 'ALL',
   selectedPhoneWindow: 'MORNING',
   latestScoringRequestId: 0,
@@ -126,9 +122,7 @@ document.addEventListener('click', (e) => {
 
 window.addEventListener('hashchange', () => {
   const hash = window.location.hash.replace('#', '');
-  if (hash) {
-    switchTab(hash);
-  }
+  switchTab(hash || 'overview');
 });
 
 // =====================================================================
@@ -138,11 +132,18 @@ window.addEventListener('hashchange', () => {
 async function loadEdaMetrics() {
   try {
     const res = await fetch('/api/eda/metrics');
-    if (!res.ok) return;
+    if (!res.ok) throw new Error('Could not load scenario');
     const data = await res.json();
-    appState.edaData = data;
+    const scenario = data.slide_5_financial_impact;
+    const mix = data.slide_1_root_cause;
+    const millions = value => (value / 1e6).toFixed(2);
+    setText('savings-scenario',
+      `Assume ${millions(scenario.simulated_monthly_orders)} million monthly orders, ${mix.cod_share_of_orders_pct}% COD, ` +
+      `a ${mix.cod_failed_delivery_rate_pct}% COD failure rate and ฿${scenario.cost_per_rto_parcel_thb} per return. ` +
+      `If returns fell by ${scenario.target_reduction_pct}%, the estimated gross savings would be ฿${millions(scenario.estimated_monthly_savings_thb)} million a month. ` +
+      'The effect on actual returns and conversion is unknown.');
   } catch (err) {
-    console.error('Error fetching EDA metrics:', err);
+    setText('savings-scenario', 'The hypothetical savings scenario is unavailable.');
   }
 }
 
@@ -151,7 +152,18 @@ async function loadModelSummary() {
     const res = await fetch('/api/model/summary');
     if (!res.ok) throw new Error('Failed to load model summary');
     const data = await res.json();
-    appState.modelSummary = data;
+    const evaluation = data.evaluation;
+    const matrix = evaluation.confusion_matrix;
+    const failures = matrix.true_positives + matrix.false_negatives;
+    const threshold = Math.round(evaluation.operating_decision_threshold * 100);
+    setText('model-name', data.model_architecture);
+    setText('model-roc', evaluation.roc_auc.toFixed(4));
+    setText('model-ap', evaluation.pr_auc.toFixed(4));
+    setText('model-brier', evaluation.brier_score.toFixed(5));
+    setText('model-holdout',
+      `On ${evaluation.test_sample_size.toLocaleString('en-US')} held-out synthetic COD orders, the ${threshold}% cutoff flagged ` +
+      `${matrix.true_positives} of ${failures} failures and raised ${matrix.false_positives} false alarms. ` +
+      'Checkout uses the adjusted score. Buyers may appear in both training and test orders.');
 
     // Render feature importance ranking
     const container = document.getElementById('feature-importance-container');
@@ -184,7 +196,7 @@ async function loadModelSummary() {
     }
 
   } catch (err) {
-    console.error('Error fetching model summary:', err);
+    setText('model-holdout', 'Evaluation unavailable. Reload to retry.');
   }
 }
 
@@ -192,25 +204,15 @@ async function loadModelSummary() {
 // 3. Interactive Shopee Smartphone Simulation
 // =====================================================================
 
-function selectPhoneWindow(windowType) {
-  appState.selectedPhoneWindow = windowType;
-  const chipKeys = ['morning', 'afternoon', 'evening', 'weekend'];
-  chipKeys.forEach(k => {
-    const chip = document.getElementById(`chip-${k}`);
-    if (chip) {
-      if (k.toUpperCase() === windowType) {
-        chip.classList.add('selected');
-      } else {
-        chip.classList.remove('selected');
-      }
-    }
+function selectPhoneWindow(windowType, scoreNow = true) {
+  if (windowType) appState.selectedPhoneWindow = windowType;
+  document.querySelectorAll('.window-option-chip').forEach(chip => {
+    const selected = chip.id === `chip-${windowType?.toLowerCase()}`;
+    chip.classList.toggle('selected', selected);
+    chip.setAttribute('aria-pressed', String(selected));
   });
-
-  const winCheck = document.getElementById('input-window');
-  if (winCheck) {
-    winCheck.checked = true;
-    runLiveScoring();
-  }
+  document.getElementById('input-window').checked = Boolean(windowType);
+  if (scoreNow) runLiveScoring();
 }
 
 function getPolicyTier(score) {
@@ -241,9 +243,6 @@ function syncSimulationScore(score, consecutiveFailures, { preserveFeedback = fa
   const normalizedFailures = Number(consecutiveFailures);
   const tier = getPolicyTier(normalizedScore);
 
-  appState.currentSimScore = normalizedScore;
-  appState.currentSimConsecFails = normalizedFailures;
-
   setText('phone-policy-score', normalizedScore.toFixed(1));
   setText('phone-consecutive-failures', normalizedFailures);
   setText('sim-current-score', normalizedScore.toFixed(1));
@@ -265,7 +264,7 @@ function syncSimulationScore(score, consecutiveFailures, { preserveFeedback = fa
 }
 
 function setDeliveryFeedbackLoading(isLoading) {
-  document.querySelectorAll('[data-feedback-control]').forEach(button => {
+  document.querySelectorAll('[data-feedback-control], .simulator-controls-panel input, .preset-chip-btn, .window-option-chip, .overview-tier-detail button').forEach(button => {
     button.disabled = isLoading;
     button.setAttribute('aria-busy', String(isLoading));
   });
@@ -281,6 +280,7 @@ function switchPhoneView(view) {
   const scrollContainer = document.querySelector('.phone-screen-scrollable');
 
   if (view === 'checkout') {
+    if (document.querySelector('.doorstep-action-card').hidden) runLiveScoring();
     if (checkoutView) checkoutView.style.display = 'flex';
     if (trackingView) trackingView.style.display = 'none';
     if (checkoutTab) checkoutTab.classList.add('active');
@@ -292,7 +292,7 @@ function switchPhoneView(view) {
     if (trackingView) trackingView.style.display = 'flex';
     if (checkoutTab) checkoutTab.classList.remove('active');
     if (trackingTab) trackingTab.classList.add('active');
-    if (navTitle) navTitle.textContent = 'SPX Live Tracking';
+    if (navTitle) navTitle.textContent = 'Simulated tracking';
     if (bottomBar) bottomBar.style.display = 'none';
   }
   if (scrollContainer) {
@@ -319,7 +319,6 @@ function updateLabInputs({ preserveFeedback = false, skipScoring = false } = {})
   const formattedPrice = `฿${Number(amountVal).toLocaleString()}`;
   const phonePrice = document.getElementById('phone-prod-price');
   const phoneTotal = document.getElementById('phone-total-price');
-  const phoneCodDue = document.getElementById('phone-cod-due');
   const subtotal = document.getElementById('phone-summary-subtotal');
   const summaryTotal = document.getElementById('phone-summary-total');
 
@@ -331,13 +330,33 @@ function updateLabInputs({ preserveFeedback = false, skipScoring = false } = {})
   syncSimulationScore(scoreVal, consecVal, { preserveFeedback });
 
   if (skipScoring) return;
+  document.querySelectorAll('.preset-chip-btn').forEach(chip => chip.classList.remove('active'));
+  invalidateCheckout();
 
   clearTimeout(window._scoringDebounce);
   window._scoringDebounce = setTimeout(runLiveScoring, 200);
 }
 
+function invalidateCheckout() {
+  appState.latestScoringRequestId += 1;
+  closePhoneModal();
+  const button = document.getElementById('phone-checkout-btn');
+  button.disabled = true;
+  button.textContent = 'Scoring…';
+  setText('checkout-probability', '—');
+  setText('checkout-score', '—');
+  setText('checkout-policy', 'Scoring this order…');
+  setText('phone-intervention-box', '');
+  setText('phone-cod-due', '—');
+  setText('phone-cod-chip', 'Updating…');
+  setText('phone-balance-label', 'Due on delivery');
+  document.querySelector('.doorstep-action-card').hidden = false;
+}
+
 async function runLiveScoring() {
-  const requestId = ++appState.latestScoringRequestId;
+  clearTimeout(window._scoringDebounce);
+  invalidateCheckout();
+  const requestId = appState.latestScoringRequestId;
   const payload = {
     order_id: "ORD-" + Math.floor(100000 + Math.random() * 900000),
     buyer_reliability_score: parseFloat(document.getElementById('input-score').value),
@@ -370,7 +389,13 @@ async function runLiveScoring() {
 
   } catch (err) {
     if (requestId === appState.latestScoringRequestId) {
-      console.error('Error during ML scoring:', err);
+      setText('checkout-policy', 'Scoring unavailable. Change an input to try again.');
+      setText('phone-intervention-box', 'Unable to score the current order.');
+      setText('phone-cod-chip', 'Unavailable');
+      const button = document.getElementById('phone-checkout-btn');
+      button.textContent = 'Retry scoring';
+      button.disabled = false;
+      button.onclick = runLiveScoring;
     }
   }
 }
@@ -378,136 +403,60 @@ async function runLiveScoring() {
 function updateSmartphoneScreen(result) {
   const box = document.getElementById('phone-intervention-box');
   const checkoutBtn = document.getElementById('phone-checkout-btn');
-  if (!box || !checkoutBtn) return;
+  const score = result.reliability_score.toFixed(1);
+  const total = result.scoring_inputs.order_amount_thb;
+  const deposit = result.deposit_amount_thb;
+  const remaining = total - deposit;
+  const pct = Math.round(result.deposit_pct * 100);
+  const money = amount => `฿${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  const grade = { LOW_RISK: 'a', MEDIUM_RISK: 'b', HIGH_RISK: 'c', REPEATED_HIGH_RISK: 'd' }[result.risk_tier];
+  const terms = result.requires_deposit
+    ? `Pay ${pct}% (${money(deposit)}) now and ${money(remaining)} on delivery, or prepay in full.`
+    : grade === 'b'
+      ? 'Choose a delivery window. A return could lead to a deposit on a future order.'
+      : 'Standard COD. Pay the full amount on delivery.';
 
-  const score = appState.currentSimScore;
-  const tier = result.risk_tier;
-  const orderAmount = parseFloat(document.getElementById('input-amount').value) || 1850;
-  const depositAmountHigh = Math.round(orderAmount * 0.20);
-  const remainingAmountHigh = orderAmount - depositAmountHigh;
-  const depositAmountRep = Math.round(orderAmount * 0.30);
-  const remainingAmountRep = orderAmount - depositAmountRep;
+  setText('checkout-probability', result.predicted_failure_percentage);
+  setText('checkout-score', `${score} · Grade ${grade.toUpperCase()}`);
+  setText('checkout-policy', terms);
 
-  if (tier === 'LOW_RISK') {
-    box.innerHTML = `
-      <div class="phone-intervention-banner banner-grade-a">
-        <div style="font-weight:600; display:flex; align-items:center; gap:6px; color:#065f46;">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-          Reliable Buyer (Score: ${score.toFixed(1)})
-        </div>
-        <div style="font-size:0.71rem; line-height:1.4; margin-top:2px;">
-          Standard 1-click Cash on Delivery. Zero checkout friction.
-        </div>
-      </div>
-    `;
-    checkoutBtn.textContent = 'Place COD Order';
-    checkoutBtn.disabled = false;
-    checkoutBtn.style.background = 'var(--shopee-orange)';
-    checkoutBtn.onclick = handlePhoneOrderClick;
-  } else if (tier === 'MEDIUM_RISK') {
-    box.innerHTML = `
-      <div class="phone-intervention-banner banner-grade-b">
-        <div style="font-weight:600; display:flex; align-items:center; gap:6px; color:#b45309;">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          Warning: Medium Risk Probation (Score: ${score.toFixed(1)})
-        </div>
-        <div style="font-size:0.71rem; line-height:1.4; margin-top:3px;">
-          <strong>Buyer Warning:</strong> Your account has previous delivery hiccups. If this parcel fails after re-attempts, your account will enter <strong>High Risk</strong>, requiring a <strong>mandatory 20% seller security deposit</strong> for future COD orders.
-        </div>
-        <div style="font-size:0.69rem; color:#854d0e; margin-top:5px; padding:4px 6px; background:rgba(245,158,11,0.12); border-radius:4px;">
-          Select a <strong>Preferred Delivery Window</strong> above to ensure you are home for courier arrival.
-        </div>
-      </div>
-    `;
-    checkoutBtn.textContent = 'Confirm COD (Under Warning)';
-    checkoutBtn.disabled = false;
-    checkoutBtn.style.background = 'var(--amber)';
-    checkoutBtn.onclick = handlePhoneOrderClick;
-  } else if (tier === 'HIGH_RISK') {
-    box.innerHTML = `
-      <div class="phone-intervention-banner banner-grade-c" style="border-left:3px solid var(--orange);">
-        <div style="font-weight:600; display:flex; align-items:center; gap:6px; color:#c2410c;">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          High Risk: 20% Seller Deposit Required (Score: ${score.toFixed(1)})
-        </div>
-        <div style="font-size:0.71rem; line-height:1.4; margin-top:3px;">
-          Due to elevated delivery failure risk, a <strong>20% seller security deposit (฿${depositAmountHigh.toLocaleString()})</strong> is required to dispatch this COD order.
-        </div>
-        <div class="phone-deposit-box" style="margin-top:6px; background:#fff7ed; border:1px solid #fed7aa; padding:8px; border-radius:6px;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <strong style="font-size:0.75rem; color:#9a3412;">Seller Security Deposit (20%):</strong>
-            <span class="mono" style="font-size:0.85rem; font-weight:700; color:#ea580c;">฿${depositAmountHigh.toLocaleString()}</span>
-          </div>
-          <div style="font-size:0.68rem; color:#7c2d12; margin:3px 0 6px;">
-            100% credited toward your doorstep COD payment (Remaining ฿${remainingAmountHigh.toLocaleString()} collected upon handover).
-          </div>
-          <button class="deposit-action-btn" style="background:#ea580c;" onclick="handleDepositOrder(0.20)">
-            Authorize 20% Deposit (฿${depositAmountHigh.toLocaleString()}) & Order COD
-          </button>
-          <div style="border-top:1px dashed #fed7aa; margin:6px 0 2px; padding-top:4px; font-size:0.69rem; color:#666;">
-            Or switch to <strong>PromptPay / Credit Card</strong> (No deposit required)
-          </div>
-        </div>
-      </div>
-    `;
-    checkoutBtn.textContent = `Pay 20% Deposit (฿${depositAmountHigh.toLocaleString()}) & Place COD`;
-    checkoutBtn.disabled = false;
-    checkoutBtn.style.background = 'var(--orange)';
-    checkoutBtn.onclick = () => handleDepositOrder(0.20);
-  } else {
-    // REPEATED_HIGH_RISK
-    box.innerHTML = `
-      <div class="phone-intervention-banner banner-grade-d">
-        <div style="font-weight:600; display:flex; align-items:center; gap:6px; color:#be123c;">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
-          COD Restricted: Chronic RTO (Score: ${score.toFixed(1)})
-        </div>
-        <div style="font-size:0.71rem; line-height:1.4; margin-top:3px;">
-          Standard COD is locked due to chronic delivery rejections. To place this order, pay an upfront 30% seller deposit (฿${depositAmountRep.toLocaleString()}) or switch to prepaid.
-        </div>
-        <div class="phone-deposit-box" style="margin-top:6px;">
-          <button class="deposit-action-btn" onclick="handleDepositOrder(0.30)">
-            Pay 30% Deposit (฿${depositAmountRep.toLocaleString()}) & Dispatch
-          </button>
-          <div style="border-top:1px dashed #ddd; margin:6px 0; padding-top:6px; font-size:0.72rem; color:#444;">
-            <strong>Preferred:</strong> Switch to PromptPay / Credit Card (0% Extra Fee)
-          </div>
-        </div>
-      </div>
-    `;
-    checkoutBtn.textContent = `Pay 30% Deposit (฿${depositAmountRep.toLocaleString()}) & Place COD`;
-    checkoutBtn.disabled = false;
-    checkoutBtn.style.background = '#be123c';
-    checkoutBtn.onclick = () => handleDepositOrder(0.30);
+  const banner = document.createElement('div');
+  banner.className = `phone-intervention-banner banner-grade-${grade}`;
+  const heading = document.createElement('strong');
+  heading.textContent = `${result.tier_display} · ${score}`;
+  banner.append(heading, document.createTextNode(terms));
+  box.replaceChildren(banner);
+
+  const showBalance = prepaid => {
+    document.querySelector('.doorstep-action-card').hidden = prepaid;
+    setText('phone-balance-label', prepaid ? 'Prepaid · COD feedback unavailable'
+      : appState.deliveryFeedbackPending ? 'Due on the next COD order' : 'Due on delivery');
+    setText('phone-cod-due', money(prepaid ? 0 : remaining));
+    setText('phone-cod-chip', prepaid ? 'Prepaid in full' : deposit
+      ? `${money(deposit)} deposit credited` : 'Exact cash or QR');
+  };
+  const placeOrder = prepaid => {
+    const amountPaid = prepaid ? total : deposit;
+    showPhoneModal(
+      prepaid ? 'Prepaid order simulated' : 'COD order simulated',
+      `${money(amountPaid)} paid upfront. ${money(total - amountPaid)} due on delivery. No real payment was taken.`,
+      () => {
+        showBalance(prepaid);
+        switchPhoneView('tracking');
+      }
+    );
+  };
+  if (result.requires_deposit) {
+    const prepay = document.createElement('button');
+    prepay.className = 'deposit-action-btn';
+    prepay.textContent = `Prepay in full · ${money(total)}`;
+    prepay.onclick = () => placeOrder(true);
+    banner.append(prepay);
   }
-
-  // Update doorstep cash due in View 2 to reflect upfront deposits
-  const phoneCodDue = document.getElementById('phone-cod-due');
-  const phoneCodChip = document.getElementById('phone-cod-chip');
-  if (phoneCodDue) {
-    if (tier === 'HIGH_RISK') {
-      phoneCodDue.textContent = `฿${remainingAmountHigh.toLocaleString()}`;
-      if (phoneCodChip) {
-        phoneCodChip.textContent = `฿${depositAmountHigh.toLocaleString()} (20%) Deposit Credited`;
-        phoneCodChip.style.background = '#ffedd5';
-        phoneCodChip.style.color = '#c2410c';
-      }
-    } else if (tier === 'REPEATED_HIGH_RISK') {
-      phoneCodDue.textContent = `฿${remainingAmountRep.toLocaleString()}`;
-      if (phoneCodChip) {
-        phoneCodChip.textContent = `฿${depositAmountRep.toLocaleString()} (30%) Deposit Credited`;
-        phoneCodChip.style.background = '#ffe4e6';
-        phoneCodChip.style.color = '#be123c';
-      }
-    } else {
-      phoneCodDue.textContent = `฿${Number(orderAmount).toLocaleString()}`;
-      if (phoneCodChip) {
-        phoneCodChip.textContent = 'Exact Cash or QR';
-        phoneCodChip.style.background = '#f1f5f9';
-        phoneCodChip.style.color = '#475569';
-      }
-    }
-  }
+  showBalance(false);
+  checkoutBtn.textContent = deposit ? `Pay ${pct}% · ${money(deposit)}` : 'Place COD order';
+  checkoutBtn.disabled = false;
+  checkoutBtn.onclick = () => placeOrder(false);
 }
 
 let phoneModalCallback = null;
@@ -526,22 +475,6 @@ function showPhoneModal(title, message, onConfirm = null, btnText = 'Track Deliv
   }
 }
 
-function handleDepositOrder(depositPct) {
-  const orderAmount = parseFloat(document.getElementById('input-amount').value) || 1850;
-  const depositAmount = Math.round(orderAmount * depositPct);
-  const remainingAmount = orderAmount - depositAmount;
-  const pctStr = Math.round(depositPct * 100) + '%';
-
-  showPhoneModal(
-    `${pctStr} Seller Security Deposit Secured!`,
-    `Your ฿${depositAmount.toLocaleString()} (${pctStr}) seller security deposit has been authorized and held in escrow for merchant protection. Remaining ฿${remainingAmount.toLocaleString()} will be collected upon parcel arrival. Proceeding to live tracking...`,
-    () => {
-      switchPhoneView('tracking');
-    },
-    'Track Delivery'
-  );
-}
-
 function closePhoneModal() {
   const overlay = document.getElementById('phone-modal-overlay');
   if (overlay) {
@@ -555,26 +488,6 @@ function confirmPhoneModal() {
     phoneModalCallback();
     phoneModalCallback = null;
   }
-}
-
-function handlePhoneOrderClick() {
-  const btn = document.getElementById('phone-checkout-btn');
-  const originalText = btn.textContent;
-  btn.textContent = 'Processing...';
-  btn.disabled = true;
-
-  setTimeout(() => {
-    btn.textContent = originalText;
-    btn.disabled = false;
-    showPhoneModal(
-      'Shopee Order Placed Successfully!',
-      'Your Cash on Delivery order is confirmed! Shopee Xpress is dispatching your package. Switching to Doorstep Delivery simulation...',
-      () => {
-        switchPhoneView('tracking');
-      },
-      'Track Delivery'
-    );
-  }, 350);
 }
 
 // =====================================================================
@@ -611,7 +524,7 @@ function applyScenarioPreset(grade) {
     phoneInput.checked = true;
     addressInput.checked = false;
     windowInput.checked = true;
-    selectPhoneWindow('MORNING');
+    selectPhoneWindow('MORNING', false);
   } else if (grade === 'B') {
     scoreInput.value = 65;
     successInput.value = 87;
@@ -622,7 +535,7 @@ function applyScenarioPreset(grade) {
     phoneInput.checked = true;
     addressInput.checked = false;
     windowInput.checked = true;
-    selectPhoneWindow('AFTERNOON');
+    selectPhoneWindow('AFTERNOON', false);
   } else if (grade === 'C') {
     scoreInput.value = 40;
     successInput.value = 70;
@@ -645,13 +558,14 @@ function applyScenarioPreset(grade) {
     windowInput.checked = false;
   }
 
+  if (!windowInput.checked) selectPhoneWindow(null, false);
   switchPhoneView('checkout');
   const scrollContainer = document.querySelector('.phone-screen-scrollable');
   if (scrollContainer) {
     scrollContainer.scrollTop = 0;
   }
 
-  updateLabInputs();
+  updateLabInputs({ skipScoring: true });
   runLiveScoring();
 }
 
@@ -667,7 +581,8 @@ async function handleDeliveryFeedback(eventOutcome) {
   const isDelivered = eventOutcome === 'DELIVERED';
 
   appState.deliveryFeedbackPending = true;
-  appState.latestScoringRequestId += 1;
+  clearTimeout(window._scoringDebounce);
+  invalidateCheckout();
   setDeliveryFeedbackLoading(true);
   setPhoneFeedbackResult({
     type: 'pending',
@@ -682,11 +597,9 @@ async function handleDeliveryFeedback(eventOutcome) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         current_score: currentScore,
+        order_amount_thb: Number(document.getElementById('input-amount').value),
         current_consecutive_failed: currentConsec,
-        delivery_event: eventOutcome,
-        reason: eventOutcome === 'DELIVERED' 
-          ? 'Customer verified delivery handover' 
-          : 'All re-attempts exhausted; parcel marked Returned to Origin (RTO)'
+        delivery_event: eventOutcome
       })
     });
 
@@ -695,43 +608,32 @@ async function handleDeliveryFeedback(eventOutcome) {
 
     // The score control, phone drawer, and scorecard now share this response as one source of truth.
     document.getElementById('input-score').value = data.new_score;
-    document.getElementById('input-consec').value = data.new_consecutive_failures;
+    const failures = document.getElementById('input-consec');
+    failures.max = Math.max(10, data.new_consecutive_failures);
+    failures.value = data.new_consecutive_failures;
+    document.querySelectorAll('.preset-chip-btn').forEach(chip => chip.classList.remove('active'));
     updateLabInputs({ preserveFeedback: true, skipScoring: true });
     await runLiveScoring();
 
-    const scoreDelta = `${data.score_delta > 0 ? '+' : '−'}${Math.abs(data.score_delta)}`;
+    const scoreDelta = `${data.score_delta > 0 ? '+' : ''}${data.score_delta}`;
     setPhoneFeedbackResult({
       type: isDelivered ? 'success' : 'failure',
-      title: isDelivered 
-        ? `Delivered Successfully · ${scoreDelta} Pts (Auto-Awarded)`
-        : `Re-attempts Exhausted (RTO) · ${scoreDelta} Pts (Auto-Deducted)`,
-      copy: isDelivered
-        ? `Automated verification: Score ${data.old_score.toFixed(1)} → ${data.new_score.toFixed(1)}. Positive credit rehabilitates buyer risk standing.`
-        : `Automated lifecycle deduction: Score ${data.old_score.toFixed(1)} → ${data.new_score.toFixed(1)}. Parcel returned to seller after failed attempts without courier bias.`,
-      status: isDelivered ? 'Delivery verified (+8 Pts)' : 'Final RTO recorded (−20 Pts)'
+      title: isDelivered ? 'Delivered successfully' : 'Returned to seller',
+      copy: `Buyer score ${data.old_score.toFixed(1)} → ${data.new_score.toFixed(1)}. ${data.new_tier}.`,
+      status: `Recorded (${scoreDelta} pts)`
     });
 
     // Keep the Slide 3 scorecard in sync without interrupting the user with a browser alert.
     const logEl = document.getElementById('sim-feedback-log');
     if (logEl) {
       const timeStr = new Date().toLocaleTimeString();
-      const deltaColor = data.score_delta > 0 ? 'var(--emerald)' : 'var(--rose)';
-      const sign = data.score_delta > 0 ? '+' : '';
-      logEl.innerHTML = `
-        <div style="margin-bottom:0.35rem;">
-          <span class="mono" style="color:var(--text-muted); font-size:0.75rem;">[${timeStr}]</span>
-          <strong style="color:${deltaColor}; margin-left:0.3rem;">Score ${sign}${data.score_delta} Pts</strong>
-          <span style="color:var(--text-secondary); margin-left:0.3rem;">(${data.old_score} → ${data.new_score})</span>
-        </div>
-        <p style="color:var(--text-primary); font-size:0.83rem; margin-bottom:0.4rem;">${data.message}</p>
-        <div style="font-size:0.78rem; color:var(--text-muted); padding:0.4rem 0.6rem; background:#faf4e9; border-left:2px solid ${deltaColor};">
-          Policy: <span style="color:var(--text-primary);">${data.current_policy_action}</span>
-        </div>
-      `;
+      logEl.textContent = `[${timeStr}] Buyer score ${data.old_score} → ${data.new_score} (${scoreDelta} pts). ` +
+        `${data.message} Before checkout adjustment: ${data.new_tier}.`;
     }
 
   } catch (err) {
-    console.error('Error during feedback simulation:', err);
+    setText('sim-feedback-log', 'Could not record the outcome. Please try again.');
+    await runLiveScoring();
     setPhoneFeedbackResult({
       type: 'error',
       title: 'Could not record the outcome',
@@ -768,6 +670,7 @@ async function filterDataset(paymentMethod) {
 }
 
 async function refreshDatasetSample() {
+  const filter = appState.currentDatasetFilter;
   const tbody = document.getElementById('dataset-tbody');
   tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:1.5rem; color:var(--text-muted);">Fetching sample from CSV...</td></tr>`;
 
@@ -781,6 +684,7 @@ async function refreshDatasetSample() {
     if (!res.ok) throw new Error('Failed to load dataset sample');
     const data = await res.json();
 
+    if (filter !== appState.currentDatasetFilter) return;
     tbody.innerHTML = '';
     data.records.forEach(r => {
       const isFailed = r.is_failed_delivery === 1;
@@ -814,7 +718,7 @@ async function refreshDatasetSample() {
     });
 
   } catch (err) {
-    console.error('Error loading dataset records:', err);
+    if (filter !== appState.currentDatasetFilter) return;
     tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:1.5rem; color:var(--rose);">Failed to retrieve records from server.</td></tr>`;
   }
 }

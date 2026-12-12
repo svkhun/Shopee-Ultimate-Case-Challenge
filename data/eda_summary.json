@@ -12,8 +12,8 @@
     "prepaid_failed_delivery_rate_pct": 0.25,
     "risk_multiplier": 10.6,
     "cod_share_of_all_failures_pct": 85.1,
-    "z_statistic": 24.419,
-    "p_value": 0.0,
+    "z_statistic": 24.474,
+    "p_value": 2.8144698799076326e-132,
     "is_statistically_significant": true
   },
   "slide_2_buyer_segmentation": {
